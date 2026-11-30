@@ -1,13 +1,11 @@
 import os
 
-import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-import seaborn as sns
+import plotly.express as px
 import streamlit as st
 
 st.set_page_config(page_title="Analisis Kimia Farma 2020–2023", layout="wide")
-sns.set_theme(style="whitegrid")
 
 DATA_DIR = "data"
 FILES = {
@@ -170,22 +168,22 @@ with tab_tren:
     tren.columns = ["Nett Sales", "Estimasi Nett Profit"]
     st.dataframe(tren.round(2), width="stretch")
 
-    fig, ax = plt.subplots(figsize=(10, 5))
-    tren.plot(marker="o", ax=ax)
-    for kolom in tren.columns:
-        for tahun, nilai in tren[kolom].items():
-            ax.annotate(
-                f"{nilai:.2f} M", (tahun, nilai), xytext=(0, 8),
-                textcoords="offset points", ha="center", fontsize=9,
-            )
-    ax.set_xlabel("Tahun")
-    ax.set_ylabel("Miliar Rupiah")
-    ax.set_xticks(tren.index)
-    ax.set_ylim(0, tren.max().max() * 1.2)
-    ax.legend(loc="center right")
-    fig.tight_layout()
-    st.pyplot(fig)
-    plt.close(fig)
+    tren_plot = tren.reset_index().melt(
+        id_vars="tahun", var_name="Metrik", value_name="Miliar Rupiah"
+    )
+    tren_plot["tahun"] = tren_plot["tahun"].astype(str)
+
+    fig = px.line(
+        tren_plot, x="tahun", y="Miliar Rupiah", color="Metrik",
+        markers=True, text="Miliar Rupiah", template="plotly_white",
+    )
+    fig.update_traces(
+        texttemplate="%{y:.2f} M", textposition="top center",
+        hovertemplate="Tahun %{x}<br>%{y:.2f} Miliar Rupiah<extra>%{fullData.name}</extra>",
+    )
+    fig.update_yaxes(range=[0, tren.max().max() * 1.2])
+    fig.update_layout(xaxis_title="Tahun", legend_title_text="", height=450)
+    st.plotly_chart(fig, width="stretch")
 
 # ---------------------------------------------------------------
 # Wilayah
@@ -194,15 +192,21 @@ wilayah = data.groupby("provinsi")["nett_sales"].sum().nlargest(10) / 1e9
 
 with tab_wilayah:
     st.subheader("10 Provinsi dengan Nett Sales Tertinggi")
-    fig, ax = plt.subplots(figsize=(10, 6))
-    sns.barplot(x=wilayah.values, y=wilayah.index, ax=ax)
-    ax.bar_label(ax.containers[0], fmt="%.2f M", padding=3)
-    ax.set_xlabel("Miliar Rupiah")
-    ax.set_ylabel("Provinsi")
-    ax.set_xlim(0, wilayah.max() * 1.15)
-    fig.tight_layout()
-    st.pyplot(fig)
-    plt.close(fig)
+    w = wilayah.reset_index()
+    w.columns = ["Provinsi", "Miliar Rupiah"]
+
+    fig = px.bar(
+        w, x="Miliar Rupiah", y="Provinsi", orientation="h",
+        text="Miliar Rupiah", template="plotly_white",
+    )
+    fig.update_traces(
+        texttemplate="%{x:.2f} M", textposition="outside", cliponaxis=False,
+        hovertemplate="%{y}<br>%{x:.2f} Miliar Rupiah<extra></extra>",
+    )
+    fig.update_yaxes(autorange="reversed")  # provinsi terbesar di paling atas
+    fig.update_xaxes(range=[0, wilayah.max() * 1.15])
+    fig.update_layout(height=500)
+    st.plotly_chart(fig, width="stretch")
 
 # ---------------------------------------------------------------
 # Kategori produk
@@ -212,18 +216,21 @@ with tab_kategori:
     kategori = (
         data.groupby("product_category")["nett_profit"].sum().sort_values(ascending=False)
     )
+    k = kategori.reset_index()
+    k.columns = ["Kategori", "Nett Profit"]
 
     col_chart, col_tabel = st.columns([2, 1])
     with col_chart:
-        fig, ax = plt.subplots(figsize=(8, 8))
-        wedges, _, _ = ax.pie(
-            kategori, autopct="%.1f%%", startangle=90, pctdistance=0.8,
-            wedgeprops={"width": 0.4},
-            colors=sns.color_palette("pastel", len(kategori)),
+        fig = px.pie(
+            k, names="Kategori", values="Nett Profit", hole=0.5,
+            color_discrete_sequence=px.colors.qualitative.Pastel,
         )
-        ax.legend(wedges, kategori.index, loc="center left", bbox_to_anchor=(1, 0.5))
-        st.pyplot(fig)
-        plt.close(fig)
+        fig.update_traces(
+            textinfo="percent",
+            hovertemplate="%{label}<br>Rp %{value:,.0f}<br>%{percent}<extra></extra>",
+        )
+        fig.update_layout(height=500)
+        st.plotly_chart(fig, width="stretch")
     with col_tabel:
         st.markdown("**Nett Profit (Miliar Rupiah)**")
         st.dataframe((kategori / 1e9).round(2).rename("Miliar Rp"), width="stretch")
@@ -240,12 +247,13 @@ with tab_rating:
         }
     ).loc[wilayah.index]
 
-    fig, ax = plt.subplots(figsize=(7, 6))
-    sns.heatmap(rating, annot=True, fmt=".2f", cmap="YlGnBu", vmin=1, vmax=5, ax=ax)
-    ax.set_ylabel("Provinsi")
-    fig.tight_layout()
-    st.pyplot(fig)
-    plt.close(fig)
+    fig = px.imshow(
+        rating, text_auto=".2f", color_continuous_scale="YlGnBu",
+        zmin=1, zmax=5, aspect="auto", labels={"color": "Rating"},
+    )
+    fig.update_xaxes(side="top")
+    fig.update_layout(height=500)
+    st.plotly_chart(fig, width="stretch")
 
 # ---------------------------------------------------------------
 # Musiman
@@ -256,14 +264,15 @@ with tab_musiman:
         data.pivot_table(index="tahun", columns="bulan", values="nett_sales", aggfunc="sum")
         / 1e9
     )
+    bulanan.index = bulanan.index.astype(str)
+    bulanan.columns = bulanan.columns.astype(str)
 
-    fig, ax = plt.subplots(figsize=(12, 4))
-    sns.heatmap(bulanan, annot=True, fmt=".2f", cmap="Blues", ax=ax)
-    ax.set_xlabel("Bulan")
-    ax.set_ylabel("Tahun")
-    fig.tight_layout()
-    st.pyplot(fig)
-    plt.close(fig)
+    fig = px.imshow(
+        bulanan, text_auto=".2f", color_continuous_scale="Blues", aspect="auto",
+        labels={"x": "Bulan", "y": "Tahun", "color": "Miliar Rp"},
+    )
+    fig.update_layout(height=350)
+    st.plotly_chart(fig, width="stretch")
 
 # ---------------------------------------------------------------
 # Data mentah
